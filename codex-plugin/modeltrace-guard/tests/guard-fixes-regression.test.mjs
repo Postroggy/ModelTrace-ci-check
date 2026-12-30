@@ -22,7 +22,7 @@ function isProcessAlive(pid) {
 async function tempDir(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'modeltrace-regression-test-'));
   t.after(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return dir;
 }
@@ -1196,10 +1196,14 @@ test('real hook CLI regression: real SQLite BEGIN EXCLUSIVE lock stacked with st
   const { DatabaseSync } = await import('node:sqlite');
   const lockerDb = new DatabaseSync(dbFile);
   lockerDb.exec('BEGIN EXCLUSIVE;');
-  t.after(() => {
+  let lockerClosed = false;
+  const closeLocker = () => {
+    if (lockerClosed) return;
+    lockerClosed = true;
     try { lockerDb.exec('ROLLBACK;'); } catch {}
     try { lockerDb.close(); } catch {}
-  });
+  };
+  t.after(closeLocker);
 
   const sessionId = '00000000-0000-0000-0000-000000000020';
   await withState(dataDir, sessionId, (s) => {
@@ -1278,6 +1282,7 @@ test('real hook CLI regression: real SQLite BEGIN EXCLUSIVE lock stacked with st
       assert.equal(err.status, 1, 'pgrep must find no lingering processes');
     }
   }
+  closeLocker();
 });
 
 
