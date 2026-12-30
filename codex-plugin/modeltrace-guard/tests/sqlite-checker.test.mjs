@@ -1028,5 +1028,40 @@ test('queryLatestRecord with empty session ID returns null when allowGlobalFallb
   assert.equal(resFallback.id, 1);
 });
 
+test('missing default SQLite database is not treated as a telemetry coverage gap unless halted on telemetry', async (t) => {
+  const dir = await tempDir(t);
+  const dataDir = path.join(dir, 'guard-data');
+  const sessionId = 'missing-default-db-session';
+  const isolatedHome = path.join(dir, 'home');
+  const env = { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome };
+  delete env.CODEX_LOGS_DB;
+
+  const start = await handleHook({
+    session_id: sessionId,
+    hook_event_name: 'SessionStart',
+    model: 'gpt-6-astra',
+  }, dataDir, 1000, undefined, { env });
+  assert.ok(!start.systemMessage?.includes('database_not_found'));
+
+  const preTool = await handleHook({
+    session_id: sessionId,
+    hook_event_name: 'PreToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'echo ok' },
+  }, dataDir, 1100, undefined, { env });
+  assert.deepEqual(preTool, {});
+  assert.equal((await readState(dataDir, sessionId)).lastTelemetryGap, null);
+
+  await withState(dataDir, sessionId, (s) => { s.lastTelemetryGap = { at: 1200, error: 'database_not_found' }; });
+  const explicitMissingEnv = { ...env, CODEX_LOGS_DB: path.join(isolatedHome, 'missing.sqlite') };
+  await handleHook({
+    session_id: sessionId,
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Bash',
+    tool_input: { command: 'echo ok' },
+  }, dataDir, 1300, undefined, { env: explicitMissingEnv });
+  const explicitState = await readState(dataDir, sessionId);
+  assert.equal(explicitState.lastTelemetryGap?.error, 'database_not_found');
+});
 
 
